@@ -479,6 +479,89 @@ class TestSundayGolfEngine(unittest.TestCase):
         self.assertEqual(p2["total_cash"], 600.0)
         self.assertEqual(p3["total_cash"], -1200.0)
 
+    def test_free_for_all_2_players(self):
+        players = [
+            {"id": "p1", "name": "A", "color": "#FFFFFF", "hcp_out": 0, "hcp_in": 0},
+            {"id": "p2", "name": "B", "color": "#1E293B", "hcp_out": 0, "hcp_in": 0}
+        ]
+        state = calculate_tournament_state({
+            "game_settings": {"game_mode": "FREE_FOR_ALL", "cash_per_point": 100, "birdie_point": 2, "turbo": False},
+            "players": players,
+            "holes": self.holes,
+            "scores": {"1": {"scores": {"p1": 3, "p2": 4}}}
+        })
+        self.assertEqual(len(state["players"]), 2)
+        self.assertEqual(len(state["player_scorecards"]), 2)
+        p1 = next(p for p in state["player_scorecards"] if p["id"] == "p1")
+        p2 = next(p for p in state["player_scorecards"] if p["id"] == "p2")
+        self.assertEqual(p1["total_points"], 2.0)
+        self.assertEqual(p2["total_points"], -2.0)
+        self.assertEqual(p1["total_cash"], 200.0)
+        self.assertEqual(p2["total_cash"], -200.0)
+
+        # TEAMS mode still enforces minimum 3 players
+        teams_state = calculate_tournament_state({
+            "game_settings": {"game_mode": "TEAMS"},
+            "players": players,
+            "holes": self.holes,
+            "scores": {}
+        })
+        self.assertEqual(len(teams_state["players"]), 3)
+
+    def test_tgl_hammer_accept_concede_and_turbo_recalc(self):
+        # 1) Normal hole 1 (no turbo), Team B concedes on 1st hammer (hammer_point=0) with NO scores entered:
+        #    hand_count(2) * (1 + 0) + sweep(1) = 3 pts each -> Team A +3, Team B -3
+        st_norm_concede = calculate_tournament_state({
+            "game_settings": {"game_mode": "TGL", "hand_count": 2, "cash_per_point": 100, "penetrate": True, "penetrate_bonus": 1, "turbo": True, "turbo_multiplier": 2, "tgl_hammers": 3},
+            "players": self.players,
+            "holes": self.holes,
+            "scores": {
+                "1": {"team_a": ["p1", "p2"], "team_b": ["p3", "p4"], "hammer_point": 0, "hammer_throws": ["team_a"], "conceded_team": "team_b", "scores": {}}
+            }
+        })
+        pts_1 = {p["id"]: p["total_points"] for p in st_norm_concede["player_scorecards"]}
+        self.assertEqual(pts_1, {"p1": 3.0, "p2": 3.0, "p3": -3.0, "p4": -3.0})
+        self.assertEqual(st_norm_concede["tgl_status"]["remaining_hammers"], {"team_a": 2, "team_b": 3})
+
+        # 2) Turbo hole 9 (turbo_mult=2), Team B concedes on 1st hammer (hammer_point=0):
+        #    hand_count(2) * (2 + 0) + sweep(1) = 5 pts each -> Team A +5, Team B -5
+        st_turbo_concede = calculate_tournament_state({
+            "game_settings": {"game_mode": "TGL", "hand_count": 2, "cash_per_point": 100, "penetrate": True, "penetrate_bonus": 1, "turbo": True, "turbo_multiplier": 2, "tgl_hammers": 3},
+            "players": self.players,
+            "holes": self.holes,
+            "scores": {
+                "9": {"team_a": ["p1", "p2"], "team_b": ["p3", "p4"], "hammer_point": 0, "hammer_throws": ["team_a"], "conceded_team": "team_b", "scores": {"p1": 6, "p2": 6, "p3": 3, "p4": 3}}
+            }
+        })
+        pts_9 = {p["id"]: p["total_points"] for p in st_turbo_concede["player_scorecards"]}
+        self.assertEqual(pts_9, {"p1": 5.0, "p2": 5.0, "p3": -5.0, "p4": -5.0})
+
+        # 3) Accepted hammer (hammer_point=1) then Team A concedes on normal hole -> 2*(1+1)+1 = 5 pts each
+        st_acc_then_concede = calculate_tournament_state({
+            "game_settings": {"game_mode": "TGL", "hand_count": 2, "cash_per_point": 100, "penetrate": True, "penetrate_bonus": 1, "turbo": True, "turbo_multiplier": 2, "tgl_hammers": 3},
+            "players": self.players,
+            "holes": self.holes,
+            "scores": {
+                "1": {"team_a": ["p1", "p2"], "team_b": ["p3", "p4"], "hammer_point": 1, "hammer_throws": ["team_a", "team_b"], "conceded_team": "team_a", "scores": {}}
+            }
+        })
+        pts_acc = {p["id"]: p["total_points"] for p in st_acc_then_concede["player_scorecards"]}
+        self.assertEqual(pts_acc, {"p1": -5.0, "p2": -5.0, "p3": 5.0, "p4": 5.0})
+        self.assertEqual(st_acc_then_concede["tgl_status"]["remaining_hammers"], {"team_a": 2, "team_b": 2})
+
+        # 4) Played hole (not conceded) with hammer_point=1 on turbo hole (turbo_mult=2):
+        #    effective_mult = 2 + 1 = 3. Team A wins 1 hand (p1 4 vs p3 5, p2 5 vs p4 5) -> 1 * 3 = 3 pts
+        st_played_hammer = calculate_tournament_state({
+            "game_settings": {"game_mode": "TGL", "hand_count": 2, "cash_per_point": 100, "penetrate": True, "penetrate_bonus": 1, "turbo": True, "turbo_multiplier": 2, "tgl_hammers": 3},
+            "players": self.players,
+            "holes": self.holes,
+            "scores": {
+                "9": {"team_a": ["p1", "p2"], "team_b": ["p3", "p4"], "hammer_point": 1, "hammer_throws": ["team_a"], "scores": {"p1": 4, "p2": 5, "p3": 5, "p4": 5}}
+            }
+        })
+        pts_played = {p["id"]: p["total_points"] for p in st_played_hammer["player_scorecards"]}
+        self.assertEqual(pts_played, {"p1": 3.0, "p2": 3.0, "p3": -3.0, "p4": -3.0})
+
     def test_wolf_turbo_holes_front_back_alternation(self):
         from engine import compute_wolf_turbo_holes, get_played_hole_order
         for sh in [1, 10]:

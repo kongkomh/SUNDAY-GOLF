@@ -57,6 +57,13 @@ def sanitize_scores_with_players(scores: Dict[str, Any], valid_player_ids: set) 
                 clean_entry["team_b"] = [pid for pid in h_entry["team_b"] if pid in valid_player_ids]
             if "scores" in h_entry and isinstance(h_entry["scores"], dict):
                 clean_entry["scores"] = {pid: v for pid, v in h_entry["scores"].items() if pid in valid_player_ids}
+            # Preserve permanent TGL hammer records
+            if "hammer_point" in h_entry:
+                clean_entry["hammer_point"] = h_entry["hammer_point"]
+            if "hammer_throws" in h_entry and isinstance(h_entry["hammer_throws"], list):
+                clean_entry["hammer_throws"] = [t for t in h_entry["hammer_throws"] if t in ("team_a", "team_b")]
+            if "conceded_team" in h_entry and h_entry["conceded_team"] in ("team_a", "team_b"):
+                clean_entry["conceded_team"] = h_entry["conceded_team"]
             clean_scores[h_key] = clean_entry
     return clean_scores
 
@@ -163,7 +170,16 @@ class RoundManager:
             h_key = str(hole_num)
 
             if score_data is None or len(score_data) == 0:
-                scores.pop(h_key, None)
+                existing_entry = scores.get(h_key)
+                if isinstance(existing_entry, dict) and (
+                    existing_entry.get("hammer_point") or
+                    existing_entry.get("hammer_throws") or
+                    existing_entry.get("conceded_team")
+                ):
+                    # Hammer records are permanent and cannot be reset
+                    existing_entry["scores"] = {}
+                else:
+                    scores.pop(h_key, None)
             else:
                 current_entry = scores.setdefault(h_key, {})
                 if "scores" not in current_entry:
@@ -182,6 +198,70 @@ class RoundManager:
             self.broadcast_event(round_id, "score_update", state)
             return state
 
+    def handle_hammer(self, round_id: str, hole_num: int, team: str, action: str,
+                      team_a: Optional[List[str]] = None, team_b: Optional[List[str]] = None,
+                      user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        with self.lock:
+            round_data = db.get_round(round_id)
+            if not round_data:
+                return None
+            if round_data.get("is_finished"):
+                return {"error": "Round is finished and locked", "status": 403}
+
+            settings = round_data.get("game_settings") or {}
+            if str(settings.get("game_mode", "")).upper() != "TGL":
+                return {"error": "Hammer is only available in TGL mode", "status": 400}
+
+            if team not in ("team_a", "team_b"):
+                return {"error": "Invalid team", "status": 400}
+            if action not in ("accept", "concede"):
+                return {"error": "Invalid hammer action", "status": 400}
+
+            scores = round_data.get("scores") or {}
+            valid_ids = set(p["id"] for p in round_data.get("players", []))
+            h_key = str(int(hole_num))
+            current_entry = scores.setdefault(h_key, {})
+
+            if current_entry.get("conceded_team") in ("team_a", "team_b"):
+                return {"error": "This hole has already been conceded", "status": 400}
+
+            throws = current_entry.get("hammer_throws") if isinstance(current_entry.get("hammer_throws"), list) else []
+            throws = [t for t in throws if t in ("team_a", "team_b")]
+            if throws and throws[-1] == team:
+                return {"error": "A team cannot throw hammers back to back on the same hole", "status": 400}
+
+            # Verify team has remaining hammers
+            starting_hammers = max(0, int(settings.get("tgl_hammers", 3) if settings.get("tgl_hammers") is not None else 3))
+            used_by_team = 0
+            for entry in scores.values():
+                if isinstance(entry, dict) and isinstance(entry.get("hammer_throws"), list):
+                    used_by_team += sum(1 for t in entry["hammer_throws"] if t == team)
+            if used_by_team >= starting_hammers:
+                return {"error": "No hammers remaining for this team", "status": 400}
+
+            # Save team lineup for this hole if supplied so payout reflects current teams
+            if team_a is not None:
+                current_entry["team_a"] = [pid for pid in team_a if pid in valid_ids]
+            if team_b is not None:
+                current_entry["team_b"] = [pid for pid in team_b if pid in valid_ids]
+
+            # Record permanent hammer throw
+            throws.append(team)
+            current_entry["hammer_throws"] = throws
+
+            if action == "accept":
+                current_entry["hammer_point"] = max(0, int(current_entry.get("hammer_point", 0) or 0)) + 1
+            else:
+                # Other team concedes
+                conceding_team = "team_b" if team == "team_a" else "team_a"
+                current_entry["conceded_team"] = conceding_team
+
+            round_data["scores"] = scores
+            db.update_round(round_id, {"scores": scores})
+            state = self.get_round_state(round_id, user_id)
+            self.broadcast_event(round_id, "hammer_update", state)
+            return state
+
     def update_settings(self, round_id: str, new_settings: Dict[str, Any], user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         with self.lock:
             round_data = db.get_round(round_id)
@@ -196,11 +276,12 @@ class RoundManager:
                 merged_settings.update(new_settings["game_settings"])
 
             settings = round_data.get("game_settings") or copy.deepcopy(DEFAULT_SETTINGS)
-            for k in ["cash_per_point", "hand_count", "turbo_multiplier", "penetrate_bonus", "lone_wolf_bonus", "birdie_point", "eagle_point", "albatross_point"]:
+            previous_mode = str(settings.get("game_mode", "TEAMS")).upper()
+            for k in ["cash_per_point", "hand_count", "turbo_multiplier", "penetrate_bonus", "lone_wolf_bonus", "tgl_hammers", "birdie_point", "eagle_point", "albatross_point"]:
                 if k in merged_settings and merged_settings[k] is not None:
                     try:
                         val = int(merged_settings[k])
-                        if k == "lone_wolf_bonus":
+                        if k in ("lone_wolf_bonus", "tgl_hammers"):
                             val = max(0, val)
                         settings[k] = val
                     except (ValueError, TypeError):
@@ -212,7 +293,7 @@ class RoundManager:
 
             if "game_mode" in merged_settings:
                 mode = str(merged_settings["game_mode"]).upper()
-                if mode in ["TEAMS", "FREE_FOR_ALL", "WOLF"]:
+                if mode in ["TEAMS", "FREE_FOR_ALL", "WOLF", "TGL"]:
                     settings["game_mode"] = mode
 
             if "default_teams" in merged_settings and isinstance(merged_settings["default_teams"], dict):
@@ -262,13 +343,31 @@ class RoundManager:
                 round_data["selected_tee"] = merged_settings["selected_tee"]
                 update_fields["selected_tee"] = round_data["selected_tee"]
 
-            # If WOLF mode with turbo enabled, automatically assign wolf turbo holes upon saving game settings
-            if settings.get("game_mode") == "WOLF" and settings.get("turbo"):
-                players = round_data.get("players") or DEFAULT_PLAYERS
-                holes = round_data.get("holes") or copy.deepcopy(DEFAULT_HOLES)
-                wolf_turbos = compute_wolf_turbo_holes(players, holes, starting_hole)
+            # Turbo holes: only reset when changing game mode; otherwise preserve submitted/existing turbo holes
+            current_mode = str(settings.get("game_mode", "TEAMS")).upper()
+            mode_changed = (current_mode != previous_mode)
+            holes = round_data.get("holes") or copy.deepcopy(DEFAULT_HOLES)
+
+            if mode_changed:
+                if current_mode == "WOLF" and settings.get("turbo"):
+                    players = round_data.get("players") or DEFAULT_PLAYERS
+                    wolf_turbos = compute_wolf_turbo_holes(players, holes, starting_hole)
+                    for h in holes:
+                        h["is_turbo"] = (int(h.get("hole", 0)) in wolf_turbos)
+                else:
+                    for h in holes:
+                        h["is_turbo"] = (int(h.get("hole", 0)) in (9, 18))
+                round_data["holes"] = holes
+                update_fields["holes"] = holes
+            elif "turbo_holes" in merged_settings and isinstance(merged_settings["turbo_holes"], list):
+                turbo_set = set()
+                for th in merged_settings["turbo_holes"]:
+                    try:
+                        turbo_set.add(int(th))
+                    except (ValueError, TypeError):
+                        pass
                 for h in holes:
-                    h["is_turbo"] = (int(h.get("hole", 0)) in wolf_turbos)
+                    h["is_turbo"] = (int(h.get("hole", 0)) in turbo_set)
                 round_data["holes"] = holes
                 update_fields["holes"] = holes
 
@@ -949,6 +1048,23 @@ class SundayGolfRequestHandler(http.server.BaseHTTPRequestHandler):
             state = round_manager.set_hole_scores(round_id, hole_num, score_data, team_a=team_a, team_b=team_b, user_id=user_id)
             if state and "error" in state:
                 self.send_json_response(state, status=403)
+            else:
+                self.send_json_response(state)
+            return
+
+        # 6b. TGL Hammer Action
+        if path == f"/api/round/{round_id}/hammer" or path == "/api/hammer":
+            hole_num = int(body.get("hole", 1))
+            team = str(body.get("team", ""))
+            action = str(body.get("action", ""))
+            team_a = body.get("team_a")
+            team_b = body.get("team_b")
+            state = round_manager.handle_hammer(round_id, hole_num, team, action, team_a=team_a, team_b=team_b, user_id=user_id)
+            if not state:
+                self.send_json_response({"error": "Round not found"}, status=404)
+            elif "error" in state:
+                err_status = state.pop("status", 400)
+                self.send_json_response(state, status=err_status)
             else:
                 self.send_json_response(state)
             return

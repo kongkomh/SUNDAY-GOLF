@@ -302,6 +302,7 @@ function setupSSE() {
   state.eventSource.addEventListener('players_update', handleUpdate);
   state.eventSource.addEventListener('settings_update', handleUpdate);
   state.eventSource.addEventListener('course_update', handleUpdate);
+  state.eventSource.addEventListener('hammer_update', handleUpdate);
   state.eventSource.addEventListener('round_finished', handleUpdate);
   state.eventSource.addEventListener('round_unlocked', handleUpdate);
   state.eventSource.addEventListener('reset', handleUpdate);
@@ -502,6 +503,7 @@ function renderHeader() {
   const rawMode = String(settings.game_mode || 'TEAMS').toUpperCase();
   const isWolf = (rawMode === 'WOLF');
   const isFFA = (rawMode === 'FREE_FOR_ALL' || rawMode === 'FFA');
+  const isTGL = (rawMode === 'TGL');
 
   let modeBadgeClass = 'bg-amber-500/20 text-amber-300 border border-amber-500/30';
   let modeBadgeText = 'TEAMS';
@@ -511,6 +513,9 @@ function renderHeader() {
   } else if (isFFA) {
     modeBadgeClass = 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
     modeBadgeText = 'FREE-FOR-ALL';
+  } else if (isTGL) {
+    modeBadgeClass = 'bg-rose-500/20 text-rose-300 border border-rose-500/30';
+    modeBadgeText = '🔨 TGL';
   }
 
   const nameEl = document.getElementById('header-tournament-name');
@@ -766,6 +771,12 @@ function renderHoleStatusBanner(hNum, hSpec, currCalc, isWolf, isFFA, isThai, se
   }
 
   let modeTxt = '';
+  const isTGLMode = (String(settings.game_mode || '').toUpperCase() === 'TGL');
+  const hammerThrowsCount = Array.isArray(currCalc?.hammer_throws) ? currCalc.hammer_throws.length : 0;
+  const hammerIconsStr = hammerThrowsCount > 0 ? '🔨'.repeat(hammerThrowsCount) : '';
+  const concededTeam = currCalc?.conceded_team;
+  const concededFlagStr = (concededTeam === 'team_a' || concededTeam === 'team_b') ? '🏳️' : '';
+
   if (isWolf && wolfPlayer) {
     modeTxt = `
       <span class="text-[11px] font-extrabold text-purple-300 flex items-center gap-1">
@@ -775,14 +786,35 @@ function renderHoleStatusBanner(hNum, hSpec, currCalc, isWolf, isFFA, isThai, se
     `;
   } else if (isFFA) {
     modeTxt = `<span class="text-[11px] font-extrabold text-emerald-400">Free-For-All</span>`;
+  } else if (isTGLMode) {
+    modeTxt = `
+      <span class="inline-flex items-center gap-1 text-[11px] font-extrabold text-rose-300 bg-rose-500/15 border border-rose-500/40 px-2 py-0.5 rounded-full">
+        <span>TGL</span>
+        ${hammerIconsStr ? `<span title="${hammerThrowsCount} hammer${hammerThrowsCount > 1 ? 's' : ''} thrown">${hammerIconsStr}</span>` : ''}
+        ${concededFlagStr ? `<span title="Hole conceded">${concededFlagStr}</span>` : ''}
+      </span>
+    `;
   } else {
     modeTxt = `<span class="text-[11px] font-extrabold text-amber-400">Teams</span>`;
+  }
+
+  let hammerStatusBadge = '';
+  if (isTGLMode) {
+    const hammerPts = currCalc?.hammer_point || 0;
+    if (concededTeam === 'team_a' || concededTeam === 'team_b') {
+      const cLabel = concededTeam === 'team_a' ? 'Left Team' : 'Right Team';
+      hammerStatusBadge += `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500/20 text-rose-300 border border-rose-500/40">🏳️ ${cLabel} Conceded</span>`;
+    }
+    if (hammerPts > 0) {
+      hammerStatusBadge += `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/40">+${hammerPts}x Hammer</span>`;
+    }
   }
 
   banner.innerHTML = `
     <div class="flex items-center gap-2 flex-wrap min-w-0">
       ${modeTxt}
       ${turboBadge}
+      ${hammerStatusBadge}
       ${wingsBadge}
     </div>
     <div class="text-[11px] text-amber-400 font-bold font-mono">
@@ -874,8 +906,190 @@ function renderTeamPlayerCards(currCalc, hSpec, isThai) {
   if (teamACount) teamACount.textContent = teamAPlayers.length;
   if (teamBCount) teamBCount.textContent = teamBPlayers.length;
 
+  renderTGLHammerButtons(currCalc);
+
   teamAList.innerHTML = teamAPlayers.map(p => renderPlayerCardHtml(p, 'team_a', isLocked, currCalc, par, isThai)).join('');
   teamBList.innerHTML = teamBPlayers.map(p => renderPlayerCardHtml(p, 'team_b', isLocked, currCalc, par, isThai)).join('');
+}
+
+let pendingHammerThrow = null;
+
+function renderTGLHammerButtons(currCalc) {
+  const btnA = document.getElementById('btn-hammer-team-a');
+  const btnB = document.getElementById('btn-hammer-team-b');
+  const cntA = document.getElementById('hammer-count-team-a');
+  const cntB = document.getElementById('hammer-count-team-b');
+  if (!btnA || !btnB) return;
+
+  const isTGL = String(state.tournament?.game_settings?.game_mode || '').toUpperCase() === 'TGL';
+  const isFinished = Boolean(state.tournament?.is_finished);
+  const concededTeam = currCalc?.conceded_team;
+  const lastTeam = currCalc?.last_hammer_team;
+  const remA = state.tournament?.tgl_status?.remaining_hammers?.team_a ?? 0;
+  const remB = state.tournament?.tgl_status?.remaining_hammers?.team_b ?? 0;
+
+  if (cntA) cntA.textContent = remA;
+  if (cntB) cntB.textContent = remB;
+
+  const showA = isTGL && !isFinished && !concededTeam && remA > 0 && lastTeam !== 'team_a';
+  const showB = isTGL && !isFinished && !concededTeam && remB > 0 && lastTeam !== 'team_b';
+
+  if (showA) btnA.classList.remove('hidden');
+  else btnA.classList.add('hidden');
+
+  if (showB) btnB.classList.remove('hidden');
+  else btnB.classList.add('hidden');
+}
+
+function getConcedePreviewPoints(currCalc) {
+  const settings = state.tournament?.game_settings || {};
+  const isTurbo = Boolean(currCalc?.is_turbo) && Boolean(settings.turbo);
+  const turboMult = parseInt(settings.turbo_multiplier, 10) || 2;
+  const baseMult = isTurbo ? turboMult : 1;
+  const hammerPts = Math.max(0, parseInt(currCalc?.hammer_point, 10) || 0);
+  const effectiveMult = baseMult + hammerPts;
+
+  const settingHands = Math.max(1, parseInt(settings.hand_count, 10) || 2);
+  const handCount = Math.max(1, Math.min(settingHands, state.teamA.length || 1, state.teamB.length || 1));
+  const penetrateEnabled = Boolean(settings.penetrate);
+  const penetrateBonus = parseInt(settings.penetrate_bonus, 10) || 1;
+  const sweepBonus = (penetrateEnabled && handCount > 1) ? penetrateBonus : 0;
+
+  return (handCount * effectiveMult) + sweepBonus;
+}
+
+function playHammerSound() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+
+    // 1. Heavy low thud (impact)
+    const thudOsc = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thudOsc.type = 'triangle';
+    thudOsc.frequency.setValueAtTime(160, now);
+    thudOsc.frequency.exponentialRampToValueAtTime(42, now + 0.22);
+    thudGain.gain.setValueAtTime(0.65, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    thudOsc.connect(thudGain);
+    thudGain.connect(ctx.destination);
+    thudOsc.start(now);
+    thudOsc.stop(now + 0.3);
+
+    // 2. Metallic clang / ring
+    const clangFreqs = [880, 1340, 2120];
+    clangFreqs.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = i === 0 ? 'square' : 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.94, now + 0.45);
+      gain.gain.setValueAtTime(0.09 / (i + 1), now);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.48);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.5);
+    });
+
+    setTimeout(() => {
+      if (ctx.close) ctx.close().catch(() => {});
+    }, 650);
+  } catch (e) {
+    // Ignore audio errors on restricted devices
+  }
+}
+
+function openHammerModal(throwingTeam) {
+  if (!state.tournament || state.tournament.is_finished) return;
+  const hNum = state.currentHole;
+  const currCalc = (state.tournament.calculated_holes || []).find(h => h.hole === hNum);
+  if (!currCalc || currCalc.conceded_team) return;
+
+  pendingHammerThrow = { hole: hNum, team: throwingTeam };
+
+  const throwingLabel = throwingTeam === 'team_a' ? 'Left Team' : 'Right Team';
+  const otherLabel = throwingTeam === 'team_a' ? 'Right Team' : 'Left Team';
+  const losePts = getConcedePreviewPoints(currCalc);
+  const curr = state.tournament.game_settings?.currency || 'THB';
+  const cashPerPt = state.tournament.game_settings?.cash_per_point || 100;
+  const loseCash = losePts * cashPerPt;
+
+  const titleEl = document.getElementById('hammer-modal-title');
+  const descEl = document.getElementById('hammer-modal-desc');
+  const concedeLabel = document.getElementById('hammer-concede-label');
+
+  if (titleEl) titleEl.textContent = `${throwingLabel} threw the Hammer!`;
+  if (descEl) {
+    descEl.textContent = `On Hole ${hNum}, ${otherLabel} can accept the hammer (adds +1 to this hole's hammer multiplier) or concede and lose in sweep fashion.`;
+  }
+  if (concedeLabel) {
+    concedeLabel.textContent = `Concede (${otherLabel} loses ${losePts} pt${losePts !== 1 ? 's' : ''} / ${formatCash(-loseCash, curr)} each)`;
+  }
+
+  const modal = document.getElementById('hammer-modal');
+  const card = document.getElementById('hammer-modal-card');
+  const icon = document.getElementById('hammer-modal-icon');
+  if (modal) {
+    modal.classList.remove('hidden');
+    // Restart slam & swing animations every time the hammer modal opens
+    if (card) {
+      card.classList.remove('hammer-modal-card');
+      void card.offsetWidth;
+      card.classList.add('hammer-modal-card');
+    }
+    if (icon) {
+      icon.classList.remove('hammer-swing-icon');
+      void icon.offsetWidth;
+      icon.classList.add('hammer-swing-icon');
+    }
+  }
+  playHammerSound();
+}
+
+function closeHammerModal() {
+  pendingHammerThrow = null;
+  const modal = document.getElementById('hammer-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function respondToHammer(action) {
+  if (!pendingHammerThrow) return;
+  const { hole, team } = pendingHammerThrow;
+  closeHammerModal();
+
+  try {
+    const res = await fetch(getRoundApiUrl('/hammer'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        hole: hole,
+        team: team,
+        action: action,
+        team_a: state.teamA,
+        team_b: state.teamB
+      })
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      updateTournamentState(data);
+      if (action === 'accept') {
+        showToast(`Hammer accepted on Hole ${hole}!`);
+      } else {
+        const concedingLabel = team === 'team_a' ? 'Right Team' : 'Left Team';
+        showToast(`${concedingLabel} conceded Hole ${hole}!`);
+      }
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.error || "Failed to apply hammer.", "error");
+    }
+  } catch (err) {
+    console.error("Hammer error:", err);
+    showToast("Network error applying hammer.", "error");
+  }
 }
 
 function renderFFAScoringView(currCalc, hSpec, isThai) {
@@ -1502,22 +1716,26 @@ function renderScorecardTable() {
 
   const totPar = group1Par + group2Par;
 
+  const renderHoleHeaderIcons = (h) => {
+    const calcH = calcHoles.find(c => c.hole === h.hole);
+    const turboIcon = h.is_turbo ? '🔥' : '';
+    const throwsCount = Array.isArray(calcH?.hammer_throws) ? calcH.hammer_throws.length : 0;
+    const hammerIcons = throwsCount > 0 ? '🔨'.repeat(throwsCount) : '';
+    const flagIcon = (calcH?.conceded_team === 'team_a' || calcH?.conceded_team === 'team_b') ? '🏳️' : '';
+    const iconRow = `${turboIcon}${hammerIcons}${flagIcon}`;
+    const wolfP = isWolf ? calcH?.wolf_player : null;
+    const wolfBadge = wolfP ? `<span class="block text-[8px] text-purple-400 -mt-0.5" title="Wolf: ${wolfP.name}">🐺</span>` : '';
+    return `<th class="w-8 whitespace-nowrap">${iconRow ? `<span class="block text-[8px] leading-none mb-0.5">${iconRow}</span>` : ''}H${h.hole}${wolfBadge}</th>`;
+  };
+
   let html = `
     <thead>
       <!-- Header Row -->
       <tr class="bg-slate-950 text-slate-400 font-black text-[10px] uppercase">
         <th class="py-2.5 px-3 text-left min-w-[130px] sticky left-0 z-20 bg-slate-950">Player</th>
-        ${group1Holes.map(h => {
-          const wolfP = isWolf ? calcHoles.find(c => c.hole === h.hole)?.wolf_player : null;
-          const wolfBadge = wolfP ? `<span class="block text-[8px] text-purple-400 -mt-0.5" title="Wolf: ${wolfP.name}">🐺</span>` : '';
-          return `<th class="w-8">${h.is_turbo ? '🔥' : ''}H${h.hole}${wolfBadge}</th>`;
-        }).join('')}
+        ${group1Holes.map(renderHoleHeaderIcons).join('')}
         <th class="w-10 bg-slate-900 text-amber-400 font-black">${group1Title}</th>
-        ${group2Holes.map(h => {
-          const wolfP = isWolf ? calcHoles.find(c => c.hole === h.hole)?.wolf_player : null;
-          const wolfBadge = wolfP ? `<span class="block text-[8px] text-purple-400 -mt-0.5" title="Wolf: ${wolfP.name}">🐺</span>` : '';
-          return `<th class="w-8">${h.is_turbo ? '🔥' : ''}H${h.hole}${wolfBadge}</th>`;
-        }).join('')}
+        ${group2Holes.map(renderHoleHeaderIcons).join('')}
         <th class="w-10 bg-slate-900 text-amber-400 font-black">${group2Title}</th>
         <th class="w-11 bg-slate-900 text-white font-black">TOT</th>
         <th class="w-10 bg-slate-900 text-amber-300 font-black">+/-</th>
@@ -1771,6 +1989,8 @@ function renderLeaderboard() {
       lbMode.textContent = '🐺 WOLF GAME';
     } else if (settings.game_mode === 'FREE_FOR_ALL' || settings.game_mode === 'FFA') {
       lbMode.textContent = 'FREE-FOR-ALL MATCH';
+    } else if (settings.game_mode === 'TGL') {
+      lbMode.textContent = '🔨 TGL MATCH';
     } else {
       lbMode.textContent = 'TEAMS MATCH';
     }
@@ -1888,6 +2108,12 @@ function renderSettingsForms() {
     lwBonusInp.value = (settings.lone_wolf_bonus !== undefined && settings.lone_wolf_bonus !== null) ? settings.lone_wolf_bonus : 1;
   }
 
+  // TGL Hammers
+  const tglHammersInp = document.getElementById('cfg-tgl-hammers');
+  if (tglHammersInp) {
+    tglHammersInp.value = (settings.tgl_hammers !== undefined && settings.tgl_hammers !== null) ? settings.tgl_hammers : 3;
+  }
+
   // Birdie, Eagle, Albatross Bonuses
   const birdieInp = document.getElementById('cfg-birdie-point');
   if (birdieInp) birdieInp.value = settings.birdie_point || 2;
@@ -1935,21 +2161,56 @@ function setGameMode(mode) {
   setGameModeUI(mode);
 }
 
+function getMinPlayers(mode) {
+  const rawMode = String(mode || state.tournament?.game_settings?.game_mode || 'TEAMS').toUpperCase();
+  return (rawMode === 'FREE_FOR_ALL' || rawMode === 'FFA') ? 2 : 3;
+}
+
+function getSelectedGameMode() {
+  const isWolf = document.getElementById('btn-mode-wolf')?.classList.contains('bg-purple-600');
+  const isFFA = document.getElementById('btn-mode-ffa')?.classList.contains('bg-emerald-500');
+  const isTGL = document.getElementById('btn-mode-tgl')?.classList.contains('bg-rose-600');
+  if (isWolf) return 'WOLF';
+  if (isFFA) return 'FREE_FOR_ALL';
+  if (isTGL) return 'TGL';
+  return 'TEAMS';
+}
+
+function updatePlayerLimitUI(mode) {
+  const minPlayers = getMinPlayers(mode);
+  const titleEl = document.getElementById('lineup-section-title');
+  const labelEl = document.getElementById('lineup-count-label');
+  const countInp = document.getElementById('cfg-player-count');
+
+  if (titleEl) titleEl.textContent = `Player Lineup (${minPlayers}–6 Players)`;
+  if (labelEl) labelEl.textContent = `Number of Players (${minPlayers}–6)`;
+  if (countInp) {
+    countInp.min = String(minPlayers);
+    const curVal = parseInt(countInp.value, 10);
+    if (!Number.isNaN(curVal) && curVal < minPlayers) {
+      onPlayerCountChanged(minPlayers);
+    }
+  }
+}
+
 function setGameModeUI(mode) {
   const rawMode = String(mode || 'TEAMS').toUpperCase();
   const isWolf = (rawMode === 'WOLF');
   const isFFA = (rawMode === 'FREE_FOR_ALL' || rawMode === 'FFA');
-  const isTeams = (!isWolf && !isFFA);
+  const isTGL = (rawMode === 'TGL');
+  const isTeams = (!isWolf && !isFFA && !isTGL);
 
   const btnTeams = document.getElementById('btn-mode-teams');
   const btnFfa = document.getElementById('btn-mode-ffa');
   const btnWolf = document.getElementById('btn-mode-wolf');
+  const btnTgl = document.getElementById('btn-mode-tgl');
   const helpTxt = document.getElementById('mode-help-text');
 
   const defTeamsBox = document.getElementById('default-teams-box');
   const handCountBox = document.getElementById('hand-count-box');
   const penBox = document.getElementById('penetrate-box');
   const lwBonusBox = document.getElementById('lone-wolf-bonus-box');
+  const tglBox = document.getElementById('tgl-settings-box');
 
   const inactiveBtnClass = "py-2.5 px-2 rounded-xl font-black text-xs transition border flex items-center justify-center gap-1 bg-slate-900 text-slate-400 border-slate-700 hover:text-white";
 
@@ -1968,19 +2229,26 @@ function setGameModeUI(mode) {
       ? "py-2.5 px-2 rounded-xl font-black text-xs transition border flex items-center justify-center gap-1 bg-purple-600 text-white border-purple-400 shadow-md" 
       : inactiveBtnClass;
   }
+  if (btnTgl) {
+    btnTgl.className = isTGL 
+      ? "py-2.5 px-2 rounded-xl font-black text-xs transition border flex items-center justify-center gap-1 bg-rose-600 text-white border-rose-400 shadow-md" 
+      : inactiveBtnClass;
+  }
 
   if (helpTxt) {
     if (isWolf) {
       helpTxt.textContent = "In Wolf mode, each player is the Wolf in rotation (tees off last) and can pick 1 partner or go Lone Wolf.";
     } else if (isFFA) {
       helpTxt.textContent = "In Free-For-All mode, all players compete 1-on-1 against each other across all pairings on every hole.";
+    } else if (isTGL) {
+      helpTxt.textContent = "In TGL mode, teams play like Teams mode with Hammer tokens! Throw a hammer on any hole — accept to add +1 to the hole multiplier, or concede to lose in sweep fashion.";
     } else {
       helpTxt.textContent = "In Teams mode, players are divided into Left (Team A) and Right (Team B) teams for hole-by-hole match play.";
     }
   }
 
   if (defTeamsBox) {
-    if (isTeams) defTeamsBox.classList.remove('hidden');
+    if (isTeams || isTGL) defTeamsBox.classList.remove('hidden');
     else defTeamsBox.classList.add('hidden');
   }
 
@@ -1998,6 +2266,13 @@ function setGameModeUI(mode) {
     if (isWolf) lwBonusBox.classList.remove('hidden');
     else lwBonusBox.classList.add('hidden');
   }
+
+  if (tglBox) {
+    if (isTGL) tglBox.classList.remove('hidden');
+    else tglBox.classList.add('hidden');
+  }
+
+  updatePlayerLimitUI(rawMode);
 }
 
 function renderDefaultTeamsBox() {
@@ -2043,9 +2318,7 @@ async function togglePlayerDefaultTeam(playerId, team) {
     defaultTeamsMap[p.id] = p.default_team || 'left';
   });
 
-  const isWolf = document.getElementById('btn-mode-wolf')?.classList.contains('bg-purple-600');
-  const isFFA = document.getElementById('btn-mode-ffa')?.classList.contains('bg-emerald-500');
-  const currentMode = isWolf ? 'WOLF' : (isFFA ? 'FREE_FOR_ALL' : 'TEAMS');
+  const currentMode = getSelectedGameMode();
 
   try {
     const res = await fetch('/api/settings', {
@@ -2102,7 +2375,9 @@ function onCurrencyChanged(curr) {
 }
 
 function onPlayerCountChanged(val) {
-  const count = Math.max(3, Math.min(6, parseInt(val) || 4));
+  const minPlayers = getMinPlayers(getSelectedGameMode());
+  const parsedVal = parseInt(val, 10);
+  const count = Math.max(minPlayers, Math.min(6, Number.isNaN(parsedVal) ? 4 : parsedVal));
   const countInp = document.getElementById('cfg-player-count');
   if (countInp) countInp.value = count;
   const countPill = document.getElementById('lineup-count-pill');
@@ -2285,11 +2560,8 @@ function selectAutocompletePlayer(idx, player) {
     nameInp.value = player.nickname || player.first_name || '';
     nameInp.dataset.playerId = player.id;
   }
-  const hcp = player.current_handicap != null ? Math.round(player.current_handicap) : 0;
-  const hcpOut = Math.min(9, Math.floor(hcp / 2));
-  const hcpIn = Math.min(9, Math.ceil(hcp / 2));
-  if (outInp) outInp.value = hcpOut;
-  if (inInp) inInp.value = hcpIn;
+  if (outInp) outInp.value = 0;
+  if (inInp) inInp.value = 0;
 
   if (dropdown) {
     dropdown.classList.add('hidden');
@@ -2336,8 +2608,10 @@ document.addEventListener('click', (e) => {
 });
 
 async function savePlayersLineup() {
+  const minPlayers = getMinPlayers(getSelectedGameMode());
   const countInp = document.getElementById('cfg-player-count');
-  const count = Math.max(3, Math.min(6, parseInt(countInp?.value) || 4));
+  const parsedVal = parseInt(countInp?.value, 10);
+  const count = Math.max(minPlayers, Math.min(6, Number.isNaN(parsedVal) ? 4 : parsedVal));
   const currentPlayers = state.tournament?.players || [];
 
   const playersPayload = [];
@@ -2388,11 +2662,7 @@ async function savePlayersLineup() {
 async function saveGameSettings() {
   const courseId = document.getElementById('course-selector')?.value || state.tournament?.course_id || 'course-krungthep-kreetha';
   const selectedTee = document.getElementById('active-tee-selector')?.value || state.tournament?.selected_tee || 'White';
-  const isWolf = document.getElementById('btn-mode-wolf')?.classList.contains('bg-purple-600');
-  const isFFA = document.getElementById('btn-mode-ffa')?.classList.contains('bg-emerald-500');
-  let gameMode = 'TEAMS';
-  if (isWolf) gameMode = 'WOLF';
-  else if (isFFA) gameMode = 'FREE_FOR_ALL';
+  const gameMode = getSelectedGameMode();
 
   const isStart10 = document.getElementById('btn-start-hole-10')?.classList.contains('bg-amber-500');
   const startingHole = isStart10 ? 10 : 1;
@@ -2407,6 +2677,8 @@ async function saveGameSettings() {
   const penetrateBonus = parseInt(document.getElementById('cfg-penetrate-bonus')?.value) || 1;
   const rawLwBonus = parseInt(document.getElementById('cfg-lone-wolf-bonus')?.value, 10);
   const loneWolfBonus = Number.isNaN(rawLwBonus) ? 1 : Math.max(0, rawLwBonus);
+  const rawTglHammers = parseInt(document.getElementById('cfg-tgl-hammers')?.value, 10);
+  const tglHammers = Number.isNaN(rawTglHammers) ? 3 : Math.max(0, rawTglHammers);
   const birdieBonus = parseInt(document.getElementById('cfg-birdie-point')?.value) || 2;
   const eagleBonus = parseInt(document.getElementById('cfg-eagle-point')?.value) || 3;
   const albatrossBonus = parseInt(document.getElementById('cfg-albatross-point')?.value) || 4;
@@ -2416,10 +2688,23 @@ async function saveGameSettings() {
     defaultTeamsMap[p.id] = p.default_team || 'left';
   });
 
+  // Collect currently checked turbo holes from the course table
+  const turboHoles = [];
+  for (let h = 1; h <= 18; h++) {
+    const chk = document.getElementById(`turbo-chk-${h}`);
+    if (chk) {
+      if (chk.checked) turboHoles.push(h);
+    } else {
+      const existingHole = (state.tournament?.holes || []).find(item => Number(item.hole) === h);
+      if (existingHole && existingHole.is_turbo) turboHoles.push(h);
+    }
+  }
+
   const payload = {
     course_id: courseId,
     selected_tee: selectedTee,
     starting_hole: startingHole,
+    turbo_holes: turboHoles,
     game_settings: {
       game_mode: gameMode,
       starting_hole: startingHole,
@@ -2432,6 +2717,7 @@ async function saveGameSettings() {
       penetrate: penetrate,
       penetrate_bonus: penetrateBonus,
       lone_wolf_bonus: loneWolfBonus,
+      tgl_hammers: tglHammers,
       birdie_point: birdieBonus,
       eagle_point: eagleBonus,
       albatross_point: albatrossBonus,
@@ -2593,13 +2879,23 @@ function renderCourseHolesTable() {
           <input type="number" id="hcp-idx-${h.hole}" min="1" max="18" value="${hcpVal}" placeholder="-" onchange="markCourseModified()" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono text-xs w-16 text-center">
         </td>
         <td class="py-2.5 px-2">
-          <input type="checkbox" id="turbo-chk-${h.hole}" ${h.is_turbo ? 'checked' : ''} ${!turboEnabled ? 'disabled' : ''} onchange="markCourseModified()" class="w-4 h-4 text-amber-500 rounded border-slate-700 bg-slate-900 disabled:opacity-30">
+          <input type="checkbox" id="turbo-chk-${h.hole}" ${h.is_turbo ? 'checked' : ''} ${!turboEnabled ? 'disabled' : ''} onchange="onTurboHoleCheckboxChanged(${h.hole}, this.checked)" class="w-4 h-4 text-amber-500 rounded border-slate-700 bg-slate-900 disabled:opacity-30">
         </td>
       </tr>
     `;
   }).join('');
 
   recalculateCoursePars();
+}
+
+function onTurboHoleCheckboxChanged(hNum, isChecked) {
+  if (state.tournament && Array.isArray(state.tournament.holes)) {
+    const holeObj = state.tournament.holes.find(h => Number(h.hole) === Number(hNum));
+    if (holeObj) {
+      holeObj.is_turbo = Boolean(isChecked);
+    }
+  }
+  markCourseModified();
 }
 
 function setHolePar(hNum, parVal) {
@@ -2965,6 +3261,9 @@ function openInfoModal(type) {
   } else if (type === 'lone_wolf_bonus') {
     title.textContent = "🐺 Lone Wolf Bonus Info";
     desc.textContent = "Applied only when a player goes Lone Wolf AND wins the hole. The bonus points are added per non-Wolf opponent at the very end of the hole calculation (not multiplied by Birdie/Eagle/Albatross or Turbo multipliers).";
+  } else if (type === 'tgl') {
+    title.textContent = "🔨 TGL Hammer Mode Info";
+    desc.textContent = "Each team starts with X hammers (default 3). A team can throw a hammer on any hole if they have hammers left (and didn't throw the last hammer on that hole). Accepting adds +1 to that hole's hammer multiplier. Conceding ends cash for that hole in sweep fashion, adding hammer points to the turbo multiplier. Hammer records are permanent and cannot be reset.";
   }
 
   modal.classList.remove('hidden');

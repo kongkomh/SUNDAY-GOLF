@@ -68,16 +68,17 @@ DEFAULT_PLAYER_NAMES = [
 ]
 
 DEFAULT_SETTINGS = {
-    "game_mode": "TEAMS",          # "TEAMS", "FREE_FOR_ALL", or "WOLF"
+    "game_mode": "TEAMS",          # "TEAMS", "FREE_FOR_ALL", "WOLF", or "TGL"
     "hand_count": 2,               # Best X Balls (1 to num_players)
     "cash_per_point": 100,         # Cash per point / hole
     "currency": "THB",             # Currency code: THB (฿), USD ($), EUR (€), etc.
     "turbo": True,                 # Turbo hole enabled (default checked)
-    "turbo_multiplier": 2,         # Multiplier on turbo holes (default 2 for TEAMS/FFA, num_players for WOLF)
+    "turbo_multiplier": 2,         # Multiplier on turbo holes (default 2 for TEAMS/FFA/TGL, num_players for WOLF)
     "turbo_handicap": False,       # Allow handicap on turbo holes (default unchecked)
     "penetrate": True,             # Penetrate / Chuan bonus enabled (default checked)
     "penetrate_bonus": 1,          # Additional point when all hands are won
     "lone_wolf_bonus": 1,          # Additional point per opponent when Lone Wolf wins
+    "tgl_hammers": 3,              # Starting hammers per team in TGL mode
     "birdie_point": 2,             # Points for birdie
     "eagle_point": 3,              # Points for eagle
     "albatross_point": 4           # Points for albatross
@@ -290,12 +291,14 @@ def calculate_hole_points(
     player_scores: Dict[str, Optional[int]],
     player_handicap_map: Dict[str, Set[int]],
     settings: Dict[str, Any],
-    players_dict: Dict[str, Dict[str, Any]]
+    players_dict: Dict[str, Dict[str, Any]],
+    hammer_point: int = 0,
+    conceded_team: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Calculates point outcome for a single hole between Team A and Team B.
     Follows pseudocode for hand matching, turbo multiplier, penetrate (chuan) bonus,
-    under-par raw tiebreakers, and zero-sum player distribution.
+    TGL hammer multiplier & conceding, under-par raw tiebreakers, and zero-sum player distribution.
     """
     par = int(hole_spec.get("par", 4))
     is_turbo = bool(hole_spec.get("is_turbo", False))
@@ -311,9 +314,64 @@ def calculate_hole_points(
     game_mode = str(settings.get("game_mode", "NORMAL")).upper()
     setting_hand_count = int(settings.get("hand_count", 2) or 2)
 
+    try:
+        hammer_point = max(0, int(hammer_point or 0))
+    except (ValueError, TypeError):
+        hammer_point = 0
+
+    base_mult = turbo_mult if (turbo_enabled and is_turbo) else 1
+    effective_mult = base_mult + (hammer_point if game_mode == "TGL" else 0)
+
     # Filter team_a_ids and team_b_ids strictly to valid players in players_dict
     valid_team_a_ids = [pid for pid in team_a_ids if pid in players_dict]
     valid_team_b_ids = [pid for pid in team_b_ids if pid in players_dict]
+
+    # TGL Concede handling: resolves cash regardless of player scores (even if no scores entered yet)
+    if game_mode == "TGL" and conceded_team in ("team_a", "team_b") and valid_team_a_ids and valid_team_b_ids:
+        hand_count = min(setting_hand_count, len(valid_team_a_ids), len(valid_team_b_ids))
+        if hand_count < 1:
+            hand_count = 1
+
+        is_penetrate = bool(penetrate_enabled and hand_count > 1)
+        sweep_bonus = penetrate_bonus if is_penetrate else 0
+        concede_pts = (hand_count * effective_mult) + sweep_bonus
+
+        # Positive won_point => Team A won (Team B conceded); Negative => Team B won (Team A conceded)
+        won_point = -concede_pts if conceded_team == "team_a" else concede_pts
+        hand_won_count = -hand_count if conceded_team == "team_a" else hand_count
+
+        point_deltas: Dict[str, float] = {p_id: 0.0 for p_id in players_dict}
+        n_a = len(valid_team_a_ids)
+        n_b = len(valid_team_b_ids)
+        if won_point > 0:  # Team A won, Team B conceded
+            for pid in valid_team_b_ids:
+                point_deltas[pid] = -float(won_point)
+            for pid in valid_team_a_ids:
+                point_deltas[pid] = float(won_point) * (n_b / n_a)
+        else:  # Team B won, Team A conceded
+            for pid in valid_team_a_ids:
+                point_deltas[pid] = float(won_point)
+            for pid in valid_team_b_ids:
+                point_deltas[pid] = -float(won_point) * (n_a / n_b)
+
+        return {
+            "played": True,
+            "conceded": True,
+            "conceded_team": conceded_team,
+            "hammer_point": hammer_point,
+            "effective_multiplier": effective_mult,
+            "won_point": won_point,
+            "base_points": hand_count if won_point > 0 else -hand_count,
+            "hand_count": hand_count,
+            "hand_won_count": hand_won_count,
+            "hand_details": [],
+            "is_turbo": is_turbo,
+            "is_penetrate": is_penetrate,
+            "is_lone_wolf_bonus": False,
+            "point_deltas": point_deltas,
+            "team_a_sorted": [],
+            "team_b_sorted": []
+        }
 
     # Collect team A & team B player data for this hole
     team_a_data = []
@@ -415,8 +473,10 @@ def calculate_hole_points(
 
     base_points = won_point
 
-    # Turbo bonus multiplier
-    if turbo_enabled and is_turbo:
+    # Turbo & TGL Hammer multiplier
+    if game_mode == "TGL":
+        won_point = won_point * effective_mult
+    elif turbo_enabled and is_turbo:
         won_point = won_point * turbo_mult
 
     # Penetrate (Chuan) bonus if hand_count > 1 and all hands won
@@ -471,6 +531,10 @@ def calculate_hole_points(
         "is_turbo": is_turbo,
         "is_penetrate": is_penetrate,
         "is_lone_wolf_bonus": is_lone_wolf_bonus,
+        "conceded": False,
+        "conceded_team": None,
+        "hammer_point": hammer_point,
+        "effective_multiplier": effective_mult,
         "point_deltas": point_deltas,
         "team_a_sorted": team_a_data,
         "team_b_sorted": team_b_data
@@ -705,10 +769,13 @@ def calculate_tournament_state(data: Dict[str, Any]) -> Dict[str, Any]:
         settings["game_mode"] = "FREE_FOR_ALL"
     elif raw_mode == "WOLF":
         settings["game_mode"] = "WOLF"
+    elif raw_mode == "TGL":
+        settings["game_mode"] = "TGL"
     else:
         settings["game_mode"] = "TEAMS"
 
-    # Players (ensure 3 to 6 players with valid colors & defaults)
+    # Players (ensure min 2 for FREE_FOR_ALL, 3 for TEAMS/WOLF; max 6 players)
+    min_players = 2 if settings.get("game_mode") == "FREE_FOR_ALL" else 3
     raw_players = data.get("players") or copy.deepcopy(DEFAULT_PLAYERS)
     players: List[Dict[str, Any]] = []
     
@@ -733,8 +800,8 @@ def calculate_tournament_state(data: Dict[str, Any]) -> Dict[str, Any]:
             "default_team": p_def_team
         })
 
-    # Ensure minimum 3 players
-    while len(players) < 3:
+    # Ensure minimum players for the active game mode
+    while len(players) < min_players:
         idx = len(players)
         p_def_team = "left" if idx < 2 else "right"
         players.append({
@@ -811,6 +878,8 @@ def calculate_tournament_state(data: Dict[str, Any]) -> Dict[str, Any]:
     last_team_b = copy.deepcopy(cfg_default_team_b)
 
     max_thru = 0
+    tgl_starting_hammers = max(0, int(settings.get("tgl_hammers", 3) if settings.get("tgl_hammers") is not None else 3))
+    tgl_throws_used = {"team_a": 0, "team_b": 0}
 
     # Process holes in chronological played sequence
     hole_dict = {int(h.get("hole", i + 1)): h for i, h in enumerate(holes)}
@@ -858,6 +927,17 @@ def calculate_tournament_state(data: Dict[str, Any]) -> Dict[str, Any]:
             team_b_ids = [pid for pid in default_team_b if pid in players_dict]
 
         hole_scores_dict = h_entry.get("scores") or {}
+        try:
+            hole_hammer_point = max(0, int(h_entry.get("hammer_point", 0) or 0))
+        except (ValueError, TypeError):
+            hole_hammer_point = 0
+        raw_hammer_throws = h_entry.get("hammer_throws") if isinstance(h_entry.get("hammer_throws"), list) else []
+        hole_hammer_throws = [t for t in raw_hammer_throws if t in ("team_a", "team_b")]
+        hole_last_hammer_team = hole_hammer_throws[-1] if hole_hammer_throws else None
+        hole_conceded_team = h_entry.get("conceded_team") if h_entry.get("conceded_team") in ("team_a", "team_b") else None
+
+        for ht in hole_hammer_throws:
+            tgl_throws_used[ht] += 1
 
         # Save team assignment for subsequent holes in TEAMS mode if custom
         if team_a_ids and team_b_ids:
@@ -884,8 +964,12 @@ def calculate_tournament_state(data: Dict[str, Any]) -> Dict[str, Any]:
                 hole_scores_dict,
                 player_handicap_map,
                 settings,
-                players_dict
+                players_dict,
+                hammer_point=hole_hammer_point,
+                conceded_team=hole_conceded_team
             )
+
+        is_conceded_hole = bool(settings.get("game_mode") == "TGL" and hole_conceded_team and h_match.get("conceded"))
 
         # Update per-player stats for this hole
         hole_played_any = False
@@ -909,8 +993,11 @@ def calculate_tournament_state(data: Dict[str, Any]) -> Dict[str, Any]:
                     player_gross_out[pid] += raw_s
                 else:
                     player_gross_in[pid] += raw_s
+            else:
+                player_hole_net[pid][h_key] = None
 
-                # Points and Cash
+            # Apply points and cash if player has a score OR if the hole was conceded in TGL mode
+            if raw_s is not None or is_conceded_hole:
                 pts_delta = h_match["point_deltas"].get(pid, 0.0)
                 cash_delta = pts_delta * cash_per_point
 
@@ -921,7 +1008,6 @@ def calculate_tournament_state(data: Dict[str, Any]) -> Dict[str, Any]:
                 player_hole_cash[pid][h_key] = cash_delta
                 player_momentum[pid].append(round(player_cum_cash[pid], 2))
             else:
-                player_hole_net[pid][h_key] = None
                 player_hole_pts[pid][h_key] = None
                 player_hole_cash[pid][h_key] = None
                 player_momentum[pid].append(None)
@@ -943,6 +1029,10 @@ def calculate_tournament_state(data: Dict[str, Any]) -> Dict[str, Any]:
             "team_a": team_a_ids,
             "team_b": team_b_ids,
             "scores": hole_scores_dict,
+            "hammer_point": hole_hammer_point,
+            "hammer_throws": hole_hammer_throws,
+            "last_hammer_team": hole_last_hammer_team,
+            "conceded_team": hole_conceded_team,
             "match": h_match,
             "wolf_player": wolf_player,
             "tee_order": tee_order,
@@ -1062,5 +1152,13 @@ def calculate_tournament_state(data: Dict[str, Any]) -> Dict[str, Any]:
         "leader_player": leader_player,
         "current_display_hole": current_display_hole,
         "max_thru": max_thru,
+        "tgl_status": {
+            "starting_hammers": tgl_starting_hammers,
+            "throws_used": tgl_throws_used,
+            "remaining_hammers": {
+                "team_a": max(0, tgl_starting_hammers - tgl_throws_used["team_a"]),
+                "team_b": max(0, tgl_starting_hammers - tgl_throws_used["team_b"])
+            }
+        },
         "last_updated": data.get("last_updated")
     }

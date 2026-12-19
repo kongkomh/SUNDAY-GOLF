@@ -292,11 +292,17 @@
         <!-- Team A (Left) / WOLF -->
         <div id="team-a-container" class="p-2 sm:p-3 rounded-2xl bg-slate-900/90 border-2 border-amber-500/40 flex flex-col space-y-2.5 team-dropzone shadow-lg" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event, 'team_a')">
           
-          <div class="flex items-center justify-between pb-1.5 border-b border-slate-800">
+          <div class="flex items-center justify-between pb-1.5 border-b border-slate-800 gap-1">
             <div id="team-a-title" class="font-black text-xs sm:text-sm text-amber-400 flex items-center gap-1.5 truncate">
               <span>Left Team</span>
             </div>
-            <span id="team-a-count" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">0</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" id="btn-hammer-team-a" onclick="openHammerModal('team_a')" class="hidden px-2 py-0.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[10px] border border-rose-400/70 shadow-sm flex items-center gap-1 transition active:scale-95" title="Throw Hammer for Left Team">
+                <span>🔨</span>
+                <span id="hammer-count-team-a">3</span>
+              </button>
+              <span id="team-a-count" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">0</span>
+            </div>
           </div>
 
           <div id="team-a-players-list" class="flex-1 space-y-2">
@@ -307,11 +313,17 @@
         <!-- Team B (Right) / SHEEP -->
         <div id="team-b-container" class="p-2 sm:p-3 rounded-2xl bg-slate-900/90 border-2 border-sky-500/40 flex flex-col space-y-2.5 team-dropzone shadow-lg" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event, 'team_b')">
           
-          <div class="flex items-center justify-between pb-1.5 border-b border-slate-800">
+          <div class="flex items-center justify-between pb-1.5 border-b border-slate-800 gap-1">
             <div id="team-b-title" class="font-black text-xs sm:text-sm text-sky-400 flex items-center gap-1.5 truncate">
               <span>Right Team</span>
             </div>
-            <span id="team-b-count" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">0</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" id="btn-hammer-team-b" onclick="openHammerModal('team_b')" class="hidden px-2 py-0.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-black text-[10px] border border-rose-400/70 shadow-sm flex items-center gap-1 transition active:scale-95" title="Throw Hammer for Right Team">
+                <span>🔨</span>
+                <span id="hammer-count-team-b">3</span>
+              </button>
+              <span id="team-b-count" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">0</span>
+            </div>
           </div>
 
           <div id="team-b-players-list" class="flex-1 space-y-2">
@@ -495,7 +507,7 @@
     </section>
 
     <!-- ================= TAB 5: GAME SETTINGS & COURSE ================= -->
-    <section id="tab-settings" class="space-y-5 tab-content hidden">
+    <section id="tab-settings" class="space-y-5 tab-content hidden pb-24 sm:pb-16">
       
       <!-- 1. Expandable Player Lineup Section Button & Box -->
       <div class="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-xl transition-all">
@@ -508,7 +520,7 @@
             </div>
             <div class="min-w-0">
               <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-sm sm:text-base font-extrabold text-white group-hover:text-amber-300 transition">Player Lineup (3–6 Players)</h3>
+                <h3 id="lineup-section-title" class="text-sm sm:text-base font-extrabold text-white group-hover:text-amber-300 transition">Player Lineup (3–6 Players)</h3>
                 <span id="lineup-count-pill" class="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-800 text-amber-300 border border-slate-700">4 Players</span>
               </div>
               <p class="text-xs text-slate-400 mt-0.5 truncate">Tap to expand and configure names, colors, and Handicap (TOR) OUT/IN</p>
@@ -527,7 +539,7 @@
           
           <div class="flex items-center justify-between flex-wrap gap-2 p-3 rounded-2xl bg-slate-950/80 border border-amber-500/30">
             <div>
-              <label class="block text-xs font-black text-amber-400 uppercase tracking-wider">Number of Players (3–6)</label>
+              <label id="lineup-count-label" class="block text-xs font-black text-amber-400 uppercase tracking-wider">Number of Players (3–6)</label>
               <span class="text-[11px] text-slate-400">Card inputs will adjust automatically</span>
             </div>
             <div class="flex items-center gap-2">
@@ -564,7 +576,7 @@
           <!-- Game Mode Selector -->
           <div class="sm:col-span-2 p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2">
             <label class="block text-xs font-black text-amber-400 uppercase tracking-wider">Game Mode</label>
-            <div class="grid grid-cols-3 gap-2">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <button type="button" onclick="setGameMode('TEAMS')" id="btn-mode-teams" class="py-2.5 px-2 rounded-xl font-black text-xs transition border flex items-center justify-center gap-1 bg-amber-500 text-slate-950 border-amber-400 shadow-md">
                 <span>TEAMS</span>
               </button>
@@ -573,6 +585,9 @@
               </button>
               <button type="button" onclick="setGameMode('WOLF')" id="btn-mode-wolf" class="py-2.5 px-2 rounded-xl font-black text-xs transition border flex items-center justify-center gap-1 bg-slate-900 text-slate-400 border-slate-700 hover:text-white">
                 <span>🐺 WOLF</span>
+              </button>
+              <button type="button" onclick="setGameMode('TGL')" id="btn-mode-tgl" class="py-2.5 px-2 rounded-xl font-black text-xs transition border flex items-center justify-center gap-1 bg-slate-900 text-slate-400 border-slate-700 hover:text-white">
+                <span>🔨 TGL</span>
               </button>
             </div>
             <p id="mode-help-text" class="text-[11px] text-slate-400">
@@ -725,6 +740,24 @@
             </div>
           </div>
 
+          <!-- TGL Hammers Setting (Visible in TGL mode) -->
+          <div id="tgl-settings-box" class="p-3.5 rounded-2xl bg-slate-950/80 border border-rose-500/30 space-y-2 hidden">
+            <div class="flex items-center justify-between">
+              <label for="cfg-tgl-hammers" class="flex items-center gap-2 text-xs font-black text-rose-300 uppercase">
+                <span>🔨 Hammers Per Team</span>
+              </label>
+              <button type="button" onclick="openInfoModal('tgl')" class="text-slate-400 hover:text-amber-400 p-1" title="Info">
+                <i data-lucide="info" class="w-4 h-4"></i>
+              </button>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] text-slate-300 font-bold">Starting Hammers:</span>
+              <input id="cfg-tgl-hammers" type="number" min="0" max="18" value="3" class="w-16 bg-slate-900 border border-slate-700 rounded-xl px-2 py-1 text-center font-black text-white text-xs focus:ring-1 focus:ring-rose-500">
+              <span class="text-[10px] text-slate-400 leading-tight">Per team for the entire round</span>
+            </div>
+          </div>
+
           <!-- Birdie, Eagle, Albatross Bonuses -->
           <div class="sm:col-span-2 p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2.5">
             <div class="flex items-center justify-between flex-wrap gap-1">
@@ -758,14 +791,6 @@
             </div>
           </div>
 
-        </div>
-
-        <!-- Save Settings Button -->
-        <div class="flex items-center justify-end pt-1">
-          <button onclick="saveGameSettings()" class="w-full sm:w-auto py-2.5 px-6 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs transition shadow-md flex items-center justify-center gap-1.5">
-            <i data-lucide="check" class="w-3.5 h-3.5"></i>
-            <span>Save Game Settings</span>
-          </button>
         </div>
 
       </div>
@@ -902,6 +927,14 @@
         </div>
       </div>
 
+      <!-- Fixed Save Game Settings Button (Portrait: above bottom nav; Landscape/Desktop: bottom-right) -->
+      <div class="floating-save-settings-bar">
+        <button type="button" onclick="saveGameSettings()" id="btn-save-game-settings-fixed" class="w-full sm:w-auto py-3 px-6 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs sm:text-sm transition shadow-2xl shadow-amber-500/30 ring-2 ring-amber-300/60 flex items-center justify-center gap-2">
+          <i data-lucide="check" class="w-4 h-4"></i>
+          <span>Save Game Settings</span>
+        </button>
+      </div>
+
     </section>
 
     </div> <!-- End of #game-container -->
@@ -909,6 +942,33 @@
   </main>
 
   <!-- ================= MODALS ================= -->
+
+  <!-- TGL Hammer Thrown Modal -->
+  <div id="hammer-modal" class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 hidden hammer-modal-backdrop">
+    <div id="hammer-modal-card" class="bg-slate-900 border-2 border-rose-500/80 rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl shadow-rose-900/40 space-y-4 hammer-modal-card">
+      <div class="flex items-start gap-3">
+        <div class="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-500/60 flex items-center justify-center text-rose-400 shrink-0 text-3xl shadow-inner">
+          <span id="hammer-modal-icon" class="hammer-swing-icon">🔨</span>
+        </div>
+        <div class="space-y-1 min-w-0">
+          <h3 id="hammer-modal-title" class="font-black text-white text-base sm:text-lg tracking-wide">Hammer Thrown!</h3>
+          <p id="hammer-modal-desc" class="text-xs sm:text-sm text-slate-300 leading-relaxed"></p>
+        </div>
+      </div>
+
+      <div class="space-y-2.5 pt-1">
+        <button type="button" id="btn-hammer-accept" onclick="respondToHammer('accept')" class="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm transition shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2">
+          <span>Accept Hammer</span>
+        </button>
+        <button type="button" id="btn-hammer-concede" onclick="respondToHammer('concede')" class="w-full py-3 px-4 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs sm:text-sm transition shadow-lg shadow-rose-500/20 flex items-center justify-center gap-2">
+          <span id="hammer-concede-label">Concede</span>
+        </button>
+        <button type="button" onclick="closeHammerModal()" class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 font-bold text-xs transition">
+          Cancel
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- 1. Info / Explanation Tooltip Modal -->
   <div id="info-modal" class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 hidden">

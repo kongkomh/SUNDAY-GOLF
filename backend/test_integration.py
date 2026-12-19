@@ -321,9 +321,30 @@ for h in ret_c["holes"]:
     assert "is_turbo" not in h
 print("PASS: courses table in SQL does not record turbo holes")
 
-# 26. Verify manual turbo hole preservation on round and GET /api/rounds
+# Verify manual turbo hole preservation on round, settings save preserving turbo holes, and mode switch resetting them
 r_manual = invoke_request("POST", "/api/rounds", body={"course_id": "course-krungthep-kreetha"}, headers=auth_headers)
 man_id = r_manual["json"]["round_id"]
+# Switch to WOLF mode (should auto-assign wolf turbo holes)
+r_to_wolf = invoke_request("POST", f"/api/round/{man_id}/settings", body={
+    "game_settings": {"game_mode": "WOLF", "turbo": True}
+}, headers=auth_headers)
+wolf_auto_turbos = [h["hole"] for h in r_to_wolf["json"]["holes"] if h.get("is_turbo")]
+assert len(wolf_auto_turbos) == 4
+# Save settings in same WOLF mode with manually chosen turbo_holes=[1, 2] -> must preserve [1, 2]
+r_keep_turbo = invoke_request("POST", f"/api/round/{man_id}/settings", body={
+    "turbo_holes": [1, 2],
+    "game_settings": {"game_mode": "WOLF", "turbo": True, "cash_per_point": 200}
+}, headers=auth_headers)
+kept_turbos = [h["hole"] for h in r_keep_turbo["json"]["holes"] if h.get("is_turbo")]
+assert kept_turbos == [1, 2], f"Expected manual turbo holes [1, 2] to be preserved, got {kept_turbos}"
+# Switch game mode to TEAMS -> must reset turbo holes to [9, 18]
+r_to_teams = invoke_request("POST", f"/api/round/{man_id}/settings", body={
+    "turbo_holes": [1, 2],
+    "game_settings": {"game_mode": "TEAMS", "turbo": True}
+}, headers=auth_headers)
+reset_turbos = [h["hole"] for h in r_to_teams["json"]["holes"] if h.get("is_turbo")]
+assert reset_turbos == [9, 18], f"Expected mode change to reset turbo holes to [9, 18], got {reset_turbos}"
+# Also verify /course still preserves manual turbo holes
 man_holes = [{"hole": i, "par": 4, "handicap": i, "is_turbo": (i in [1, 2])} for i in range(1, 19)]
 r_save = invoke_request("POST", f"/api/round/{man_id}/course", body={"holes": man_holes}, headers=auth_headers)
 saved_turbos = [h["hole"] for h in r_save["json"]["holes"] if h.get("is_turbo")]
@@ -333,7 +354,7 @@ my_round_ids = [r["id"] for r in r_my["json"]]
 assert man_id in my_round_ids
 found_man = next(r for r in r_my["json"] if r["id"] == man_id)
 assert "round_name" in found_man and found_man["round_name"]
-print("PASS: Manual turbo holes preserved on round and returned in My Rounds list")
+print("PASS: Manual turbo holes preserved on settings save and reset on game mode change")
 
 # 27. Verify Player Round History & Roster Cash Sum Match Leaderboard Exactly (Finished SQL Rounds Only)
 other_p1 = db.create_player(f"OPP1_{int(time.time())}", "Opp", "One", None, None, 12.0)
@@ -544,4 +565,36 @@ assert r_del_ply["status"] == 200
 assert db.get_player(p_test["id"]) is None
 print("PASS: Admin permanently deletes player from database")
 
-print("\nALL 34 BACKEND INTEGRATION TESTS PASSED PERFECTLY!")
+# 35. TGL Hammer API: accept, back-to-back block, concede, permanent across reset, recalc on turbo change
+r_tgl = invoke_request("POST", "/api/rounds", body={"course_id": "course-krungthep-kreetha"}, headers=auth_headers)
+tgl_rid = r_tgl["json"]["round_id"]
+invoke_request("POST", f"/api/round/{tgl_rid}/settings", body={
+    "game_settings": {"game_mode": "TGL", "tgl_hammers": 2, "hand_count": 2, "penetrate": True, "penetrate_bonus": 1, "turbo": True, "turbo_multiplier": 2, "cash_per_point": 100}
+}, headers=auth_headers)
+# Team A throws on hole 1 -> Accepted (hammer_point=1, Team A remaining=1)
+r_h1 = invoke_request("POST", f"/api/round/{tgl_rid}/hammer", body={"hole": 1, "team": "team_a", "action": "accept"}, headers=auth_headers)
+assert r_h1["status"] == 200
+assert r_h1["json"]["tgl_status"]["remaining_hammers"] == {"team_a": 1, "team_b": 2}
+# Team A tries to throw back-to-back on hole 1 -> 400
+r_b2b = invoke_request("POST", f"/api/round/{tgl_rid}/hammer", body={"hole": 1, "team": "team_a", "action": "accept"}, headers=auth_headers)
+assert r_b2b["status"] == 400
+# Team B throws on hole 1 -> Team A concedes (2*(1+1)+1 = 5 pts each)
+r_con = invoke_request("POST", f"/api/round/{tgl_rid}/hammer", body={"hole": 1, "team": "team_b", "action": "concede"}, headers=auth_headers)
+assert r_con["status"] == 200
+assert r_con["json"]["tgl_status"]["remaining_hammers"] == {"team_a": 1, "team_b": 1}
+h1_tgl = next(h for h in r_con["json"]["calculated_holes"] if h["hole"] == 1)
+assert h1_tgl["conceded_team"] == "team_a"
+assert h1_tgl["match"]["point_deltas"]["p1"] == -5.0
+assert h1_tgl["match"]["point_deltas"]["p3"] == 5.0
+# Enter score then Reset Hole -> hammer records must remain permanently
+invoke_request("POST", f"/api/round/{tgl_rid}/score", body={"hole": 1, "scores": {"p1": 4, "p2": 4, "p3": 5, "p4": 5}}, headers=auth_headers)
+r_rst = invoke_request("POST", f"/api/round/{tgl_rid}/score", body={"hole": 1, "scores": {}}, headers=auth_headers)
+h1_after_rst = next(h for h in r_rst["json"]["calculated_holes"] if h["hole"] == 1)
+assert h1_after_rst["conceded_team"] == "team_a"
+assert h1_after_rst["hammer_point"] == 1
+assert h1_after_rst["match"]["point_deltas"]["p1"] == -5.0
+# Cleanup test TGL round
+db.delete_round(tgl_rid)
+print("PASS: TGL Hammer API (accept, back-to-back guard, concede, permanent across reset)")
+
+print("\nALL 35 BACKEND INTEGRATION TESTS PASSED PERFECTLY!")
