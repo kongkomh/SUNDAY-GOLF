@@ -945,27 +945,29 @@
 
   <!-- TGL Hammer Thrown Modal -->
   <div id="hammer-modal" class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 hidden hammer-modal-backdrop">
-    <div id="hammer-modal-card" class="bg-slate-900 border-2 border-rose-500/80 rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl shadow-rose-900/40 space-y-4 hammer-modal-card">
-      <div class="flex items-start gap-3">
-        <div class="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-500/60 flex items-center justify-center text-rose-400 shrink-0 text-3xl shadow-inner">
-          <span id="hammer-modal-icon" class="hammer-swing-icon">🔨</span>
+    <div id="hammer-modal-card" class="max-w-md w-full hammer-aura-wrap hammer-modal-card">
+      <div class="bg-slate-900 w-full p-5 sm:p-6 shadow-2xl space-y-4 hammer-aura-inner">
+        <div class="flex items-start gap-3">
+          <div class="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-500/60 flex items-center justify-center text-rose-400 shrink-0 text-3xl shadow-inner">
+            <span id="hammer-modal-icon" class="hammer-swing-icon">🔨</span>
+          </div>
+          <div class="space-y-1 min-w-0">
+            <h3 id="hammer-modal-title" class="font-black text-white text-base sm:text-lg tracking-wide">Hammer Thrown!</h3>
+            <p id="hammer-modal-desc" class="text-xs sm:text-sm text-slate-300 leading-relaxed"></p>
+          </div>
         </div>
-        <div class="space-y-1 min-w-0">
-          <h3 id="hammer-modal-title" class="font-black text-white text-base sm:text-lg tracking-wide">Hammer Thrown!</h3>
-          <p id="hammer-modal-desc" class="text-xs sm:text-sm text-slate-300 leading-relaxed"></p>
-        </div>
-      </div>
 
-      <div class="space-y-2.5 pt-1">
-        <button type="button" id="btn-hammer-accept" onclick="respondToHammer('accept')" class="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm transition shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2">
-          <span>Accept Hammer</span>
-        </button>
-        <button type="button" id="btn-hammer-concede" onclick="respondToHammer('concede')" class="w-full py-3 px-4 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs sm:text-sm transition shadow-lg shadow-rose-500/20 flex items-center justify-center gap-2">
-          <span id="hammer-concede-label">Concede</span>
-        </button>
-        <button type="button" onclick="closeHammerModal()" class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 font-bold text-xs transition">
-          Cancel
-        </button>
+        <div class="space-y-2.5 pt-1">
+          <button type="button" id="btn-hammer-accept" onclick="respondToHammer('accept')" class="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm transition shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2">
+            <span>Accept Hammer</span>
+          </button>
+          <button type="button" id="btn-hammer-concede" onclick="respondToHammer('concede')" class="w-full py-3 px-4 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs sm:text-sm transition shadow-lg shadow-rose-500/20 flex items-center justify-center gap-2">
+            <span id="hammer-concede-label">Concede</span>
+          </button>
+          <button type="button" onclick="closeHammerModal()" class="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 font-bold text-xs transition">
+            Cancel
+          </button>
+        </div>
       </div>
     </div>
   </div>

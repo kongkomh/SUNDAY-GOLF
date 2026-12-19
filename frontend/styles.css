@@ -206,6 +206,51 @@ html {
   animation: hammerSwing 0.65s ease-out forwards;
 }
 
+@keyframes hammerAuraSpin {
+  from { transform: translate(-50%, -50%) rotate(0deg); }
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@keyframes hammerAuraPulse {
+  0%, 100% { box-shadow: 0 0 28px rgba(244, 63, 94, 0.45), 0 0 56px rgba(245, 158, 11, 0.25); }
+  50% { box-shadow: 0 0 42px rgba(244, 63, 94, 0.72), 0 0 80px rgba(245, 158, 11, 0.4); }
+}
+
+.hammer-aura-wrap {
+  position: relative;
+  border-radius: 1.625rem;
+  padding: 3px;
+  overflow: hidden;
+  animation: hammerAuraPulse 2s ease-in-out infinite;
+}
+
+.hammer-aura-wrap::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 200%;
+  height: 200%;
+  background: conic-gradient(
+    from 0deg,
+    #f43f5e,
+    #f59e0b,
+    #fbbf24,
+    rgba(244, 63, 94, 0.15),
+    #e11d48,
+    #fb923c,
+    #f43f5e
+  );
+  animation: hammerAuraSpin 2.6s linear infinite;
+  z-index: 0;
+}
+
+.hammer-aura-inner {
+  position: relative;
+  z-index: 1;
+  border-radius: 1.45rem;
+}
+
 .floating-save-settings-bar {
   position: fixed;
   left: 0.75rem;

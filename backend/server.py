@@ -1186,7 +1186,11 @@ class SundayGolfRequestHandler(http.server.BaseHTTPRequestHandler):
             ".jpg": "image/jpeg",
             ".jpeg": "image/jpeg",
             ".svg": "image/svg+xml",
-            ".ico": "image/x-icon"
+            ".ico": "image/x-icon",
+            ".mp3": "audio/mpeg",
+            ".wav": "audio/wav",
+            ".ogg": "audio/ogg",
+            ".m4a": "audio/mp4"
         }
         return types.get(ext, "application/octet-stream")
 
@@ -1198,6 +1202,8 @@ class SundayGolfRequestHandler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(content)))
+            if content_type.startswith("audio/") or (os.sep + "sounds" + os.sep) in filepath:
+                self.send_header("Cache-Control", "public, max-age=31536000, immutable")
             self.send_cors_headers()
             self.end_headers()
             self.wfile.write(content)

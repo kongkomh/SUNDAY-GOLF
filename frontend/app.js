@@ -958,14 +958,29 @@ function getConcedePreviewPoints(currCalc) {
   return (handCount * effectiveMult) + sweepBonus;
 }
 
-function playHammerSound() {
+let hammerAudio = null;
+function getHammerAudio() {
+  if (!hammerAudio) {
+    try {
+      hammerAudio = new Audio('/sounds/hammer.mp3');
+      hammerAudio.preload = 'auto';
+    } catch (e) {
+      hammerAudio = null;
+    }
+  }
+  return hammerAudio;
+}
+
+// Preload once so the browser caches hammer.mp3 ahead of the first throw
+getHammerAudio();
+
+function playHammerSoundSynth() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
     const now = ctx.currentTime;
 
-    // 1. Heavy low thud (impact)
     const thudOsc = ctx.createOscillator();
     const thudGain = ctx.createGain();
     thudOsc.type = 'triangle';
@@ -978,7 +993,6 @@ function playHammerSound() {
     thudOsc.start(now);
     thudOsc.stop(now + 0.3);
 
-    // 2. Metallic clang / ring
     const clangFreqs = [880, 1340, 2120];
     clangFreqs.forEach((freq, i) => {
       const osc = ctx.createOscillator();
@@ -1000,6 +1014,23 @@ function playHammerSound() {
   } catch (e) {
     // Ignore audio errors on restricted devices
   }
+}
+
+function playHammerSound() {
+  const audio = getHammerAudio();
+  if (audio) {
+    try {
+      audio.currentTime = 0;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => playHammerSoundSynth());
+      }
+      return;
+    } catch (e) {
+      // Fall through to synth fallback
+    }
+  }
+  playHammerSoundSynth();
 }
 
 function openHammerModal(throwingTeam) {
